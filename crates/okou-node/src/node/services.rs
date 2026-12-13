@@ -13,6 +13,7 @@ use crate::activity_log::{
 };
 use crate::node::context::{NodeContext, Workspace};
 use crate::node::http::{self, BodyReader, Request};
+use crate::node::policy;
 use crate::node::session::LinkKind;
 use crate::node::ticket::{SCOPE_EXEC, SCOPE_FS, SCOPE_META, SCOPE_RESOURCES, TicketClaims};
 use crate::node::{exec, link_ws};
@@ -74,25 +75,14 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin + Send>(
         )
         .await;
     }
-    let claims = match authorize(&ctx, &request, scope).await {
+    let loopback = LinkKind::Loopback;
+    let link = target.map_or(&loopback, |(_, link)| link);
+    let claims = match authorize(&ctx, &request, link, scope).await {
         Ok(claims) => claims,
         Err((status, code, message)) => {
-            return http::write_error(&mut io, status, code, message).await;
+            return http::write_error(&mut io, status, code, &message).await;
         }
     };
-    let link_allowed = match target {
-        Some((_, link)) => link.accepts(&claims),
-        None => LinkKind::Loopback.accepts(&claims),
-    };
-    if !link_allowed {
-        return http::write_error(
-            &mut io,
-            403,
-            "policy_denied",
-            "Ticket belongs to another link",
-        )
-        .await;
-    }
     let labels = ActivityLabels::new(
         request.header("x-okou-reason"),
         request.header("x-okou-thread-id"),
@@ -126,22 +116,18 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin + Send>(
 async fn authorize(
     ctx: &NodeContext,
     request: &Request,
+    link: &LinkKind,
     scope: &str,
-) -> Result<TicketClaims, (u16, &'static str, &'static str)> {
+) -> Result<TicketClaims, (u16, &'static str, String)> {
     let Some(ticket) = request.bearer() else {
-        return Err((401, "unauthorized", "Missing ticket"));
+        return Err((401, "unauthorized", "Missing ticket".into()));
     };
     let claims = ctx
         .verify_ticket(ticket)
         .await
-        .map_err(|_| (401, "unauthorized", "Ticket is invalid or expired"))?;
-    if !claims.allows(scope) {
-        return Err((
-            403,
-            "policy_denied",
-            "Ticket scope does not allow this service",
-        ));
-    }
+        .map_err(|_| (401, "unauthorized", "Ticket is invalid or expired".into()))?;
+    policy::authorize_http_scope(link, &claims, scope)
+        .map_err(|err| (403, err.code, err.message))?;
     Ok(claims)
 }
 

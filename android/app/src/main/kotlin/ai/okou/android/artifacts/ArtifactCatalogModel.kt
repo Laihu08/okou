@@ -286,6 +286,11 @@ internal constructor(
                     if (mutable.value.query == query) {
                         if (mutable.value.failedRead == ArtifactCatalogFailure.ChatUnavailable) {
                             updateActiveState { it.copy(failedRead = null) }
+                            if (catalogVisible && foreground) {
+                                readCatalog()
+                                refreshRelatedChats()
+                                refreshWorkflows()
+                            }
                         }
                     } else {
                         catalogObservers.updateIfMounted(query) { current ->
@@ -1548,15 +1553,6 @@ internal constructor(
                 ?: current.query.chatThreadId.takeIf { catalogVisible }
 
         val evictedPreviews = mutableMapOf<String, ArtifactPreviewState>()
-        val previewIterator = previews.entries.iterator()
-        while (previewIterator.hasNext()) {
-            val (id, recent) = previewIterator.next()
-            if (shouldEvictPreviewForChat(recent.state, threadId, contextChatId = null)) {
-                previewIterator.remove()
-                evictedPreviews[id] = recent.state
-            }
-        }
-
         val currentPreview = current.preview
         val evictActivePreview =
             currentPreview != null &&
@@ -1580,6 +1576,18 @@ internal constructor(
             if (currentPreview != null && !evictActivePreview) add(currentPreview.id)
             for (id in current.adjacentPreviews.keys) {
                 if (id !in evictedAdjacentIds) add(id)
+            }
+        }
+
+        val previewIterator = previews.entries.iterator()
+        while (previewIterator.hasNext()) {
+            val (id, recent) = previewIterator.next()
+            if (
+                id !in preservedActiveIds &&
+                    shouldEvictPreviewForChat(recent.state, threadId, contextChatId = null)
+            ) {
+                previewIterator.remove()
+                evictedPreviews.putIfAbsent(id, recent.state)
             }
         }
 
@@ -1618,6 +1626,9 @@ internal constructor(
             relatedRefresh.cancel()
             workflowRefresh.cancel()
         }
+        val visitMatchesThread =
+            previewVisit?.let { it.threadId == threadId || it.query?.chatThreadId == threadId } ==
+                true
         if (evictActiveByCatalog) {
             previewJobs.values.forEach { it.cancel() }
             previewJobs.clear()
@@ -1629,6 +1640,7 @@ internal constructor(
                 addAll(mountedEvictedIds)
             }
             jobsToCancel.forEach { previewJobs.remove(it)?.cancel() }
+            if (visitMatchesThread) previewPageJob?.cancel()
         }
 
         val nextActivePreview =

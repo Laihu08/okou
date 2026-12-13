@@ -636,6 +636,10 @@ internal fun ChatComposerField(
         model.draftImageVisit?.takeIf {
             it.targetKey == target.key && it.draftKey == draftKey
         }
+    val pdfVisit =
+        model.draftPdfVisit?.takeIf {
+            it.targetKey == target.key && it.draftKey == draftKey
+        }
     LaunchedWhenInteractive(returnImage, attachments.isEmpty()) {
         if (returnImage != null && attachments.isEmpty()) {
             attachmentOptionsFocus.requestFocus()
@@ -787,6 +791,17 @@ internal fun ChatComposerField(
                             editAvailable = editingEnabled,
                             horizontalContentPadding = horizontalPadding,
                             dismissToken = dismissOverlaysToken,
+                            openLocalPdf = { key ->
+                                if (restoreImageKeyboard) keyboard?.hide()
+                                model.showDraftPdf(
+                                    ChatDraftPdfVisit(
+                                        target.key,
+                                        draftKey,
+                                        key,
+                                        restoreImageKeyboard,
+                                    ),
+                                )
+                            },
                         )
                     }
                 }
@@ -1175,6 +1190,20 @@ internal fun ChatComposerField(
                 model.showDraftImages(null)
                 if (imageVisit.restoreKeyboard) restoreKeyboard = true
                 else returnImage = imageVisit.keys[imageVisit.start]
+            }
+        }
+    }
+    if (pdfVisit != null) {
+        key(pdfVisit) {
+            ChatDraftPdfViewer(
+                model,
+                target,
+                pdfVisit,
+                attachments,
+                listPaneWidth?.dp,
+            ) {
+                model.showDraftPdf(null)
+                if (pdfVisit.restoreKeyboard) restoreKeyboard = true else returnImage = pdfVisit.key
             }
         }
     }
